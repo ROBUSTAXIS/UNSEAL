@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+
+# pytest
+.pytest_cache/
+
+# 技術選定の検証環境（venv・モデル含む、15GB超）
+src/tech-selection/
+
+# インストーラー・バイナリのアーカイブ
+_archive/
+
+# テスト中間データ（PDF・画像・生成物）
+test_spec/tmp_test/
+test_result_archive/
+
+# IDE
+.vscode/
+*.code-workspace

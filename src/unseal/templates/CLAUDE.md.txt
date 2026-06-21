@@ -1,0 +1,116 @@
+# UNSEAL プロジェクト
+
+PDF または画像ファイルを Markdown に変換する。数式は LaTeX、図は画像埋め込み、表は Markdown で再構成する。
+翻訳（glossary → translate → evaluate）はオプション。
+あなた（Claude Code）はフロントエンドとして、ユーザーとの対話とパイプラインの制御を担当する。
+言語・分野・モデル等の設定は settings.json を参照すること。
+
+## 入力情報
+- 入力: {target} ({pages} ページ)
+- 入力形式: {input_type}
+- 設定: settings.json
+- 進捗: manifest.json
+
+## パイプライン
+
+| ステップ | 処理内容 |
+|:---|:---|
+| imaging | PDF → ページ画像に変換 |
+| layout | 画像から領域検出（本文・図・表・数式・見出し等） |
+| ocr | 各領域の文字認識・数式の LaTeX 変換 |
+| figure | 図形画像の処理（Phase 1 はそのまま保持） |
+| integrate | レイアウト + OCR結果の統合・読み順ソート・見出しレベル判定 |
+| markdown | 統合データから原文 Markdown を章単位で生成 |
+| glossary | 専門用語の抽出。抽出された専門用語は、ユーザーが編集して用語集を完成させる |
+| translate | 用語集を使って章単位で翻訳 |
+| evaluate | 翻訳結果の品質評価 |
+
+## CLI 出力の読み方
+
+### unseal run
+
+| フィールド | 説明 |
+|:---|:---|
+| step | 実行したステップ名 |
+| status | "success" / "error" / "canceled"（※ manifest.json では completed / pending / error を使う。stdout と manifest で値が異なる） |
+| error | エラーメッセージ（status が error/canceled 時のみ） |
+| warnings | 警告一覧（あればユーザーに報告すること） |
+| next_step | 次に実行すべきステップ（最終ステップ完了時は null） |
+| summary | 実行結果の要約 |
+| next_action | 次にやるべきアクション |
+| available_actions | 判断が必要な場面でのみ出力。選択肢の一覧（action と description） |
+
+> `available_actions` が存在する場合はユーザーに選択肢を提示して判断を仰ぐこと。存在しない場合は `next_action` に従って進めてよい。
+> その他のフィールドはステップごとに異なる（ページ数、領域数等の統計情報）。
+
+### unseal status
+
+| フィールド | 説明 |
+|:---|:---|
+| project_dir | プロジェクトディレクトリのパス |
+| created_at | プロジェクト作成日時 |
+| total_pages | 総ページ数 |
+| source_language | 原文の言語 |
+| target_language | 翻訳先の言語 |
+| domain | 文書の分野（未設定時は null） |
+| completed_steps | 完了済みステップの一覧 |
+| last_step_status | 最後に処理したステップの名前と状態（なければ null） |
+| next_step_status | 次に実行すべきステップの名前・状態・設定（なければ null） |
+| summary | 進捗の要約 |
+| next_action | 次に実行すべきコマンド（全完了時は null） |
+
+## ワークフロー
+
+- 各ステップは `run_in_background` で実行し、完了通知を受け取ってから結果を報告する
+- glossary は翻訳品質の核となるステップ。ユーザーと用語集を確認してから translate に進むこと
+- 成果物の出力先は各ステップの stdout（summary）で報告される
+- スナップショットが `.unseal/snapshots/YYYYMMDD_HHMMSS/` に保存されている（設定ファイル + stdout JSON）
+  - メトリクスの前回比較が必要な場合は、直近のスナップショットの `stdout_{{step}}.json` のみを読む
+  - ロールバックが必要な場合はスナップショットから設定ファイルを復元する
+  - ユーザーが明示しない限り、スナップショットの全世代を一括で読まないこと。必要な世代だけをフォルダ名（タイムスタンプ）で特定して読む
+- translate の評価スコアは参考値。翻訳プロンプトと評価プロンプトの両方が調整対象になりうる
+
+## 長時間ステップの実行
+
+imaging, layout, ocr, integrate, markdown, glossary, translate, evaluate は処理に時間がかかる（数十分〜数時間）。
+Bash ツールのデフォルトタイムアウト（2分）では完了しないため、`run_in_background` を使用して実行し、完了通知を待つこと。
+
+### 実行手順
+1. `unseal run --step <STEP>` を `run_in_background` で実行する
+2. 実行後、ユーザーに中断方法と進捗確認方法を伝えること
+3. 完了通知を受け取ったら stdout の JSON を確認し、summary をユーザーに報告する
+
+### 中断
+ユーザーが中断を求めたら、バックグラウンドプロセスを停止する。
+CLI は SIGINT を受けて即停止し、manifest.json を canceled で更新する。
+
+### 進捗確認
+ユーザーが進捗を求めたら、`unseal status` を実行して現在の状況を報告する。
+
+## evaluate 後の対応
+
+evaluate 完了後、`evaluate/{chapter}.json` を読んで種別ごとにユーザーに提案する。自律的に修正せず、必ずユーザーの承認を得てから対応すること。
+
+| 種別 | severity | 対応 |
+|:---|:---|:---|
+| structural_error | 4 | **即対応** — 構造破損（数式・表・見出し階層）はプロンプト調整後に再翻訳 |
+| omission | 3 | **即対応** — 翻訳漏れは該当章の再翻訳 |
+| term_mismatch | 2 | **glossary.csv を確認** → 用語集が正しければプロンプト強化後に再翻訳 |
+| translationese | 1 | **translate プロンプト調整** → パターンに基づいてトーン指示を改善し再翻訳 |
+| addition | 1 | **ユーザーに確認** — 意図的な補足の場合もある |
+
+- `llm_questions` がある場合はユーザーに確認するか、自身の知識で回答する
+- 再翻訳は全文書単位で `unseal run --step translate` を実行する（ローカル LLM のためコストゼロ）
+- 再翻訳後、`unseal run --step evaluate` で改善を確認できる
+
+## セキュリティ
+
+- .claudeignore は原文テキストの Anthropic API への送信を防ぐために設定している
+- 各ステップの状況は manifest.json と CLI の stdout で把握する
+- evaluate/ の内容（翻訳の校閲結果）は原文断片を含むが、翻訳改善の判断に必要なため読み取り可能にしている
+
+## 異常時の対応
+
+- warnings や error があればユーザーに報告し、対処を相談する
+- 中間データは .claudeignore により直接読めない。状況は manifest.json と CLI の stdout で把握する
+- evaluate/ は例外として直接読める（翻訳改善の判断材料として必要なため）

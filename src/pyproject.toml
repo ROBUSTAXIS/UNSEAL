@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unseal"
+version = "0.1.0"
+description = "PDFや画像からMarkdownを生成し、任意の言語に翻訳するツール"
+requires-python = ">=3.11"
+dependencies = [
+    "typer>=0.25",
+    "rich>=15.0",
+    "PyMuPDF>=1.27",
+    "pillow>=12.0",
+    "requests>=2.33",
+    "numpy>=2.4",
+    "pydantic>=2.13",
+    "pydantic-settings>=2.14",
+]
+
+[project.optional-dependencies]
+gpu = [
+    "torch>=2.11",
+    "torchvision>=0.26",
+    "surya-ocr>=0.17",
+    "doclayout-yolo>=0.0.4",
+    "ultralytics>=8.4",
+    "huggingface-hub>=0.36",
+]
+dev = [
+    "pytest>=9.0",
+    "pre-commit>=4.6",
+]
+
+[project.scripts]
+unseal = "unseal.cli:app"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools]
+packages = ["unseal", "unseal.commands", "unseal.models", "unseal.models.initializers", "unseal.models.steps", "unseal.models.steps.common_models", "unseal.templates"]
+package-dir = {"unseal" = "unseal"}

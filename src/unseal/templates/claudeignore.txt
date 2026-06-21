@@ -1,0 +1,8 @@
+# PDF から抽出した中間データ — Anthropic API への送信を防止
+image_source/
+layout_analysis/
+crops/
+ocr_results/
+integrated/
+markdown/
+*.pdf
